@@ -1,4 +1,4 @@
-name: Update live rate, gold price & market watch
+name: Update live rate, local gold price & market watch
 
 on:
   schedule:
@@ -16,14 +16,27 @@ jobs:
           # --retry-all-errors covers transient DNS/connection blips too (not just
           # HTTP 5xx/timeouts), which matter more now that this runs every 6h.
           RATE=$(curl -sf --retry 3 --retry-delay 3 --retry-all-errors "https://open.er-api.com/v6/latest/USD" | jq -r '.rates.EGP')
-          GOLD_USD_OZ=$(curl -sf --retry 3 --retry-delay 3 --retry-all-errors "https://api.gold-api.com/price/XAU" | jq -r '.price')
 
-          if [ -z "$RATE" ] || [ "$RATE" = "null" ] || [ -z "$GOLD_USD_OZ" ] || [ "$GOLD_USD_OZ" = "null" ]; then
-            echo "Missing rate or gold price from upstream API, aborting without writing."
+          # Gold: the local Egyptian 24k BUY price (EGP per gram) from the feed that
+          # renders the karat table on gold-era.eg/gold-price/. This is the local
+          # market price, not the XAU spot conversion used before 1 Jan 2027 — the
+          # two differ by the local premium (about +4.5% on the switch).
+          GOLD_JSON=$(curl -sf --retry 3 --retry-delay 3 --retry-all-errors "https://prices2.178-16-130-122.sslip.io/v1/prices" || echo "")
+          GOLD_EGP_GRAM=$(printf '%s' "$GOLD_JSON" | jq -r '(.prices // []) | map(select(((.karat // "") | ascii_downcase) == "local gold 24")) | .[0].buy_price // empty' 2>/dev/null || echo "")
+
+          # Either source failing aborts BEFORE the write, so liveRates keeps its
+          # last known values: no zero, no blank, and his save is never blocked.
+          if [ -z "$RATE" ] || [ "$RATE" = "null" ] || [ -z "$GOLD_EGP_GRAM" ] || [ "$GOLD_EGP_GRAM" = "null" ]; then
+            echo "Missing rate or gold price from upstream API, aborting without writing (liveRates keeps its last values)."
             exit 1
           fi
 
-          GOLD_EGP_GRAM=$(awk -v u="$GOLD_USD_OZ" -v r="$RATE" 'BEGIN { printf "%.2f", u * r / 31.1034768 }')
+          # A malformed payload must not reach the site as a gold price.
+          if ! awk -v g="$GOLD_EGP_GRAM" 'BEGIN { exit !(g+0 > 1000 && g+0 < 100000) }'; then
+            echo "Gold price out of range ($GOLD_EGP_GRAM), aborting without writing."
+            exit 1
+          fi
+          GOLD_EGP_GRAM=$(awk -v g="$GOLD_EGP_GRAM" 'BEGIN { printf "%.2f", g }')
           TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           TODAY=$(date -u +%Y-%m-%d)
 
