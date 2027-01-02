@@ -2,7 +2,7 @@ name: Update live rate, local gold price & market watch
 
 on:
   schedule:
-    - cron: '0 */6 * * *'
+    - cron: '0 */3 * * *'
   workflow_dispatch: {}
 
 jobs:
@@ -14,7 +14,7 @@ jobs:
           set -euo pipefail
 
           # --retry-all-errors covers transient DNS/connection blips too (not just
-          # HTTP 5xx/timeouts), which matter more now that this runs every 6h.
+          # HTTP 5xx/timeouts), which matter more now that this runs every 3h.
           RATE=$(curl -sf --retry 3 --retry-delay 3 --retry-all-errors "https://open.er-api.com/v6/latest/USD" | jq -r '.rates.EGP')
 
           # Gold: the local Egyptian 24k BUY price (EGP per gram) from the feed that
